@@ -88,6 +88,7 @@ class VolumeService : Service() {
     private var slider: VSlider? = null
     private var pct: TextView? = null
     private var muteBtn: TextView? = null
+    private var streamBtn: TextView? = null
     private val streamViews = ArrayList<Pair<Int, TextView>>()
     private var stream = AudioManager.STREAM_MUSIC
     private var lastOutside = 0L
@@ -178,6 +179,7 @@ class VolumeService : Service() {
         pct?.text = "${level(stream)}%"
         muteBtn?.text = if (v == 0) "🔈" else "🔇"
         for ((s, tv) in streamViews) tv.background = rounded(if (s == stream) C.ACCENT else 0x22FFFFFF, dpf(14f))
+        streamBtn?.text = STREAMS.firstOrNull { it.first == stream }?.second ?: "🎵"
         icon?.text = if (am.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) "🔇" else "🔊"
         try { (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(1, notif()) } catch (_: Exception) {}
     }
@@ -226,6 +228,12 @@ class VolumeService : Service() {
         handle = null; handleLp = null; icon = null
     }
 
+    /** 0 dark, 1 glass, 2 clear */
+    private fun bg() = Store.int("bg", 1).coerceIn(0, 2)
+    private fun seeThrough() = listOf(1f, 0.8f, 0.6f, 0.4f, 0.2f)[Store.int("alpha", 0).coerceIn(0, 4)]
+    /** Android's own volume bar instead of ours */
+    private fun systemPanel() = Store.bool("sys_ui", false)
+
     private fun showHandle() {
         removeHandle()
         if (!canOverlay(this) || !Store.bool("on", true)) { updateUi(); return }
@@ -238,11 +246,11 @@ class VolumeService : Service() {
         val v: View
         if (Store.int("style", 0) == 1) {
             // side bar: a thin strip at the edge; slide on it to change the volume
-            val w = dp(28); val hh = dp(listOf(110, 150, 200)[sz])
+            val w = dp(20); val hh = dp(listOf(70, 95, 125)[sz])
             val f = FrameLayout(this)
             val strip = View(this)
-            strip.background = rounded(0xDDFF9F1C.toInt(), dpf(4f))
-            f.addView(strip, FrameLayout.LayoutParams(dp(7), FrameLayout.LayoutParams.MATCH_PARENT, if (right) Gravity.RIGHT else Gravity.LEFT)
+            strip.background = rounded(when (bg()) { 0 -> 0xDDFF9F1C.toInt(); 1 -> 0x88FF9F1C.toInt(); else -> 0x55FFFFFF }, dpf(3f))
+            f.addView(strip, FrameLayout.LayoutParams(dp(4), FrameLayout.LayoutParams.MATCH_PARENT, if (right) Gravity.RIGHT else Gravity.LEFT)
                 .apply { setMargins(dp(2), 0, dp(2), 0) })
             lp.width = w; lp.height = hh
             lp.x = if (right) sw() - w else 0
@@ -251,12 +259,16 @@ class VolumeService : Service() {
             v = f
         } else {
             // the floating bubble: drag it anywhere, it snaps to the nearest side
-            val size = dp(listOf(44, 54, 66)[sz])
+            val size = dp(listOf(30, 38, 46)[sz])
             val t = TextView(this)
             t.text = "🔊"
             t.gravity = Gravity.CENTER
-            t.setTextSize(TypedValue.COMPLEX_UNIT_PX, size * 0.46f)
-            t.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xEE222222.toInt()); setStroke(dp(2), 0x66FFFFFF) }
+            t.setTextSize(TypedValue.COMPLEX_UNIT_PX, size * 0.48f)
+            when (bg()) {
+                0 -> t.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xEE222222.toInt()); setStroke(dp(1), 0x66FFFFFF) }
+                1 -> t.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x55222222); setStroke(dp(1), 0x44FFFFFF) }
+                else -> t.setShadowLayer(dpf(3f), 0f, 0f, 0xCC000000.toInt())   // clear: just the icon
+            }
             lp.width = size; lp.height = size
             lp.x = if (right) sw() - size else 0
             lp.y = Store.int("y", sh() / 3).coerceIn(0, maxOf(0, sh() - size))
@@ -264,7 +276,7 @@ class VolumeService : Service() {
             bubbleTouch(t, lp)
             v = t
         }
-        v.alpha = listOf(1f, 0.8f, 0.6f, 0.4f)[Store.int("alpha", 0).coerceIn(0, 3)]
+        v.alpha = seeThrough()
         try { wm.addView(v, lp); handle = v; handleLp = lp } catch (_: Exception) {}
         updateUi()
     }
@@ -324,7 +336,7 @@ class VolumeService : Service() {
                 MotionEvent.ACTION_DOWN -> { sy = e.rawY; done = 0; moved = false }
                 MotionEvent.ACTION_MOVE -> {
                     val dy = sy - e.rawY  // up = louder
-                    if (!moved && abs(dy) > dp(10)) { moved = true; showPanel() }
+                    if (!moved && abs(dy) > dp(10)) { moved = true; if (!systemPanel()) showPanel() }
                     if (moved) {
                         val want = (dy / stepPx).toInt()
                         if (want != done) { change(want - done); done = want; v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); bumpHide() }
@@ -337,17 +349,26 @@ class VolumeService : Service() {
     }
 
     private fun tapHandle() {
+        if (systemPanel()) {
+            // only Android's own volume bar, not ours
+            try { am.adjustStreamVolume(stream, AudioManager.ADJUST_SAME, AudioManager.FLAG_SHOW_UI) } catch (_: Exception) {}
+            return
+        }
         if (panel != null) hidePanel()
         else if (System.currentTimeMillis() - lastOutside > 400) showPanel()
     }
 
     // ================================================================= the volume panel
 
-    private fun roundBtn(s: String, f: () -> Unit): TextView = label(s, 22f, C.TEXT, true).apply {
+    /** panel scale follows the size setting: tiny, small, medium */
+    private fun k() = listOf(0.8f, 0.9f, 1.05f)[Store.int("size", 1).coerceIn(0, 2)]
+    private fun kd(v: Int) = dp((v * k()).roundToInt())
+
+    private fun roundBtn(s: String, f: () -> Unit): TextView = label(s, 15f * k(), C.TEXT, true).apply {
         gravity = Gravity.CENTER
-        background = ripple(0x22FFFFFF, 24f)
+        background = ripple(0x22FFFFFF, 18f)
         setOnClickListener { performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); f(); bumpHide() }
-        layoutParams = LinearLayout.LayoutParams(dp(50), dp(50)).apply { setMargins(dp(3), 0, dp(3), 0) }
+        layoutParams = LinearLayout.LayoutParams(kd(34), kd(34)).apply { setMargins(0, dp(2), 0, dp(2)) }
     }
 
     private fun showPanel() {
@@ -356,44 +377,32 @@ class VolumeService : Service() {
         val hl = handleLp ?: return
         val list = shown()
         if (list.none { it.first == stream }) stream = list.first().first
+        // one slim column: sound type, +, slider, -, %, mute
         val root = vbox()
-        root.background = rounded(0xF2201A16.toInt(), dpf(26f))
-        root.setPadding(dp(10), dp(12), dp(10), dp(10))
-        val body = hbox()
-        body.gravity = Gravity.TOP
+        root.gravity = Gravity.CENTER_HORIZONTAL
+        root.background = rounded(when (bg()) { 0 -> 0xF2201A16.toInt(); 1 -> 0x99201A16.toInt(); else -> 0x40000000 }, dpf(20f))
+        root.setPadding(dp(5), dp(6), dp(5), dp(6))
+        root.alpha = maxOf(seeThrough(), 0.5f)
         streamViews.clear()
+        streamBtn = null
         if (list.size > 1) {
-            val sc = vbox()
-            for ((s, em, _) in list) {
-                val t = label(em, 20f).apply {
-                    gravity = Gravity.CENTER
-                    setOnClickListener { stream = s; updateUi(); bumpHide() }
-                }
-                sc.addView(t, LinearLayout.LayoutParams(dp(46), dp(46)).apply { setMargins(0, 0, 0, dp(6)) })
-                streamViews.add(s to t)
+            val sb = roundBtn("") {
+                val i = list.indexOfFirst { it.first == stream }
+                stream = list[(i + 1) % list.size].first
+                updateUi()
             }
-            body.addView(sc, LinearLayout.LayoutParams(WRAP, WRAP).apply { rightMargin = dp(8) })
+            root.addView(sb)
+            streamBtn = sb
         }
-        val vc = vbox()
-        vc.gravity = Gravity.CENTER_HORIZONTAL
-        vc.addView(roundBtn("＋") { change(1) })
+        root.addView(roundBtn("＋") { change(1) })
         val sl = VSlider(this)
         sl.onChange = { v -> setVol(stream, v); bumpHide() }
-        vc.addView(sl, LinearLayout.LayoutParams(dp(58), dp(200)).apply { setMargins(0, dp(6), 0, dp(6)) })
-        vc.addView(roundBtn("－") { change(-1) })
-        val p = label("", 15f, C.TEXT, true).apply { gravity = Gravity.CENTER }
-        vc.addView(p, LinearLayout.LayoutParams(dp(64), WRAP).apply { topMargin = dp(4) })
-        body.addView(vc)
-        root.addView(body)
-        val bottom = hbox()
-        bottom.gravity = Gravity.CENTER
+        root.addView(sl, LinearLayout.LayoutParams(kd(30), kd(120)).apply { setMargins(0, dp(3), 0, dp(3)) })
+        root.addView(roundBtn("－") { change(-1) })
+        val p = label("", 11f * k(), C.TEXT, true).apply { gravity = Gravity.CENTER }
+        root.addView(p, LinearLayout.LayoutParams(kd(40), WRAP))
         val mb = roundBtn("🔇") { toggleMute(stream) }
-        bottom.addView(mb)
-        bottom.addView(roundBtn("⚙") {
-            hidePanel()
-            try { startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
-        })
-        root.addView(bottom, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) })
+        root.addView(mb)
         root.setOnTouchListener { _, e ->
             if (e.actionMasked == MotionEvent.ACTION_OUTSIDE) { lastOutside = System.currentTimeMillis(); hidePanel() }
             false
@@ -405,7 +414,7 @@ class VolumeService : Service() {
         val plp = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, type(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH, PixelFormat.TRANSLUCENT)
         plp.gravity = Gravity.TOP or (if (right) Gravity.RIGHT else Gravity.LEFT)
-        plp.x = hv.width + dp(8)
+        plp.x = hv.width + dp(6)
         plp.y = (hl.y + hv.height / 2 - ph / 2).coerceIn(dp(24), maxOf(dp(24), sh() - ph - dp(24)))
         plp.windowAnimations = android.R.style.Animation_Toast
         try { wm.addView(root, plp); panel = root } catch (_: Exception) { slider = null; pct = null; muteBtn = null }
@@ -421,7 +430,7 @@ class VolumeService : Service() {
     private fun hidePanel() {
         h.removeCallbacks(hideRun)
         panel?.let { try { wm.removeView(it) } catch (_: Exception) {} }
-        panel = null; slider = null; pct = null; muteBtn = null
+        panel = null; slider = null; pct = null; muteBtn = null; streamBtn = null
         streamViews.clear()
     }
 }

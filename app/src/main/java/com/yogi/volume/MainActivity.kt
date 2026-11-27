@@ -108,8 +108,9 @@ class MainActivity : AppCompatActivity() {
         val lc = card()
         lc.addView(label("LOOK", 13f, C.ACCENT, true))
         row(lc, "Style", listOf("🔵 Floating bubble", "▮ Side bar"), Store.int("style", 0)) { Store.setInt("style", it) }
-        row(lc, "Size", listOf("Small", "Medium", "Large"), Store.int("size", 1)) { Store.setInt("size", it) }
-        row(lc, "See-through", listOf("Solid", "A little", "Half", "Very"), Store.int("alpha", 0)) { Store.setInt("alpha", it) }
+        row(lc, "Size", listOf("Tiny", "Small", "Medium"), Store.int("size", 1)) { Store.setInt("size", it) }
+        row(lc, "See-through", listOf("Solid", "A little", "Half", "Very", "Extreme"), Store.int("alpha", 0)) { Store.setInt("alpha", it) }
+        row(lc, "Background", listOf("Dark", "Glass", "Clear (icon only)"), Store.int("bg", 1)) { Store.setInt("bg", it) }
         row(lc, "Side of the screen", listOf("Right", "Left"), Store.int("side", 0)) { Store.setInt("side", it) }
         if (Store.int("style", 0) == 1) {
             row(lc, "Side bar height on screen", listOf("Top", "Middle", "Bottom"), Store.int("bar_pos", 1)) { Store.setInt("bar_pos", it) }
@@ -129,7 +130,7 @@ class MainActivity : AppCompatActivity() {
         pc.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(sr) }.lin(t = dp(4)))
         row(pc, "Each ＋ / － press changes", listOf("1 step", "2 steps", "3 steps"), Store.int("step", 1) - 1) { Store.setInt("step", it + 1) }
         row(pc, "Panel closes by itself after", listOf("3 sec", "5 sec", "10 sec"), Store.int("autohide", 1)) { Store.setInt("autohide", it) }
-        onOff(pc, "Also show Android's own volume bar", "sys_ui", false)
+        onOff(pc, "Use Android's own volume bar instead of this panel", "sys_ui", false)
         col.addView(pc)
 
         val mc = card()
